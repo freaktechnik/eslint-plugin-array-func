@@ -7,7 +7,21 @@ const
     firstElement = ([ first ]) => first,
     secondElement = ([
         , second,
-    ]) => second;
+    ]) => second,
+    SINGLE_ARGUMENT = 1,
+    CLOSING_PARENTHESIS = ")",
+    // Expressions a member can be accessed on without wrapping them in parentheses.
+    MEMBER_OBJECT_TYPES = new Set([
+        "ArrayExpression",
+        "CallExpression",
+        "Identifier",
+        "MemberExpression",
+        "ThisExpression",
+    ]),
+    getObjectText = (sourceCode, node) => {
+        const text = sourceCode.getText(node);
+        return MEMBER_OBJECT_TYPES.has(node.type) ? text : `(${text})`;
+    };
 
 export default {
     meta: {
@@ -26,14 +40,28 @@ export default {
     create(context) {
         return {
             'CallExpression[callee.type="MemberExpression"][callee.property.name="concat"][callee.object.type="ArrayExpression"][callee.object.elements.length=0] > SpreadElement'(node) {
+                const isFirstSpread = node.parent.arguments.find(({ type }) => type === "SpreadElement") === node;
+                if(!isFirstSpread) {
+                    return;
+                }
                 node = node.parent;
                 context.report({
                     node,
                     messageId: "preferFlat",
                     fix(fixer) {
                         const { sourceCode } = context;
+                        if(node.arguments.length > SINGLE_ARGUMENT) {
+                            const openingParenthesis = sourceCode.getTokenAfter(node.callee, ({ value }) => value === "("),
+                                [
+                                    , start,
+                                ] = openingParenthesis.range,
+                                [
+                                    , end,
+                                ] = node.range;
+                            return fixer.replaceText(node, `[${sourceCode.text.slice(start, end - CLOSING_PARENTHESIS.length)}].flat()`);
+                        }
                         //TODO could be an iterable, so Array.from may be needed.
-                        return fixer.replaceText(node, `${sourceCode.getText(firstElement(node.arguments).argument)}.flat()`);
+                        return fixer.replaceText(node, `${getObjectText(sourceCode, firstElement(node.arguments).argument)}.flat()`);
                     },
                 });
             },
@@ -52,7 +80,7 @@ export default {
                         messageId: "preferFlat",
                         fix(fixer) {
                             const { sourceCode } = context;
-                            return fixer.replaceText(node.parent.parent, `${sourceCode.getText(node.parent.parent.callee.object)}.flat()`);
+                            return fixer.replaceText(node.parent.parent, `${getObjectText(sourceCode, node.parent.parent.callee.object)}.flat()`);
                         },
                     });
                 }
